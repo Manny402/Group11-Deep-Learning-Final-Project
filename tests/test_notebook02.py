@@ -189,3 +189,115 @@ def test_rerun_after_finish_skips_training(subset_root, tmp_path):
     run_cells(subset_root, tmp_path, upto=5, config_overrides={"epochs": 1})
     run_cells(subset_root, tmp_path, upto=6, config_overrides={"epochs": 1})
     assert len(pd.read_csv(tmp_path / "outputs" / "train_history.csv")) == 1
+
+
+def _synthetic_arrays(ns, n_rows, n_groups, steps=10, seed=0):
+    rng = np.random.default_rng(seed)
+    v = ns["tokenizer"].vocab_size
+    group_of_row = np.concatenate([np.arange(n_groups), rng.integers(0, n_groups, n_rows - n_groups)])
+    plates = np.zeros((n_groups, steps), dtype=np.int64)
+    for g in range(n_groups):
+        k = rng.integers(6, 9)
+        plates[g, :k] = rng.integers(3, v, k)
+        plates[g, k] = 2  # <eos>
+    true_ids = plates[group_of_row]
+    pred_ids = true_ids.copy()
+    flip = rng.random(true_ids.shape) < 0.15
+    pred_ids[flip] = rng.integers(0, v, flip.sum())
+    probs = rng.random((n_rows, steps, v)) * 0.2
+    probs[np.arange(n_rows)[:, None], np.arange(steps)[None, :], pred_ids] += 1.0
+    probs = (probs / probs.sum(-1, keepdims=True)).astype(np.float32)
+    pred_ids, probs = ns["mask_after_eos"](pred_ids, probs)
+    true_texts = np.array([f"p{g}" for g in group_of_row])
+    pred_texts = true_texts.copy()
+    pred_texts[rng.random(n_rows) < 0.3] = "x"
+    arrays = dict(true_ids=true_ids, pred_ids=pred_ids, probs=probs,
+                  true_texts=list(true_texts), pred_texts=list(pred_texts))
+    return arrays, true_texts
+
+
+def _point(ns, arrays):
+    n = len(arrays["true_ids"])
+    return ns["_subset_metrics"](np.ones(n, bool), arrays["true_ids"], arrays["pred_ids"], arrays["probs"],
+                                 arrays["true_texts"], arrays["pred_texts"], ns["tokenizer"].vocab_size)
+
+
+def test_ci_contains_point_and_matches_summary(metrics_ns):
+    arrays, groups = _synthetic_arrays(metrics_ns, 40, 15)
+    v = metrics_ns["tokenizer"].vocab_size
+    ci = metrics_ns["cluster_bootstrap_ci"](arrays, groups, v, B=200, seed=42)
+    assert list(ci.columns) == ["Metric", "Point", "CI_low", "CI_high", "B"]
+    assert len(ci) == 10 and (ci["B"] == 200).all()
+    point = _point(metrics_ns, arrays)
+    for _, r in ci.iterrows():
+        assert np.isclose(r["Point"], point[r["Metric"]], equal_nan=True), r["Metric"]
+        if not np.isnan(r["Point"]):
+            assert r["CI_low"] <= r["Point"] <= r["CI_high"], r["Metric"]
+
+
+def test_ci_matches_naive_resampling(metrics_ns):
+    arrays, groups = _synthetic_arrays(metrics_ns, 40, 15, seed=1)
+    v, B = metrics_ns["tokenizer"].vocab_size, 30
+    ci = metrics_ns["cluster_bootstrap_ci"](arrays, groups, v, B=B, seed=7).set_index("Metric")
+    uniq, gid = np.unique(groups, return_inverse=True)
+    draws = np.random.default_rng(7).integers(0, len(uniq), size=(B, len(uniq)))
+    reps = []
+    for d in draws:
+        idx = np.concatenate([np.flatnonzero(gid == g) for g in d])
+        sub = {k: ([a[i] for i in idx] if isinstance(a, list) else a[idx]) for k, a in arrays.items()}
+        reps.append(_point(metrics_ns, sub))
+    for metric in ci.index:
+        vals = np.array([r[metric] for r in reps])
+        assert np.isclose(ci.loc[metric, "CI_low"], np.nanpercentile(vals, 2.5), equal_nan=True), metric
+        assert np.isclose(ci.loc[metric, "CI_high"], np.nanpercentile(vals, 97.5), equal_nan=True), metric
+
+
+def test_bootstrap_runtime(metrics_ns):
+    import time
+
+    arrays, groups = _synthetic_arrays(metrics_ns, 4815, 2700)
+    t0 = time.time()
+    metrics_ns["cluster_bootstrap_ci"](arrays, groups, metrics_ns["tokenizer"].vocab_size, B=1000, seed=42)
+    assert time.time() - t0 < 120
+
+
+@pytest.fixture(scope="module")
+def smoke_ns(subset_root, tmp_path_factory):
+    return run_cells(subset_root, tmp_path_factory.mktemp("smoke"), upto=7,
+                     config_overrides={"epochs": 1, "beam_size": 3})
+
+
+def _grid_counts(ns, n_wrong, n_correct):
+    df = ns["test_beam"]["pred_df"].copy()
+    df["pred_text"] = df["true_text"]
+    df["is_correct"] = True
+    df.loc[df.index[:n_wrong], ["pred_text", "is_correct"]] = ["WRONG", False]
+    df = pd.concat([df[~df["is_correct"]], df[df["is_correct"]].head(n_correct)], ignore_index=True)
+    ns["test_beam"] = {**ns["test_beam"], "pred_df": df}
+    (ns["OUTPUT_DIR"] / "sample_predictions.png").unlink(missing_ok=True)
+    exec(compile(load_code_cells()[7], "<nb code cell 7>", "exec"), ns)
+    assert (ns["OUTPUT_DIR"] / "sample_predictions.png").exists()
+    return [sum(len(a.images) > 0 for a in row) for row in ns["axes"]]
+
+
+def test_sample_figure_handles_few_errors(smoke_ns):
+    original = smoke_ns["test_beam"]
+    try:
+        assert _grid_counts(smoke_ns, n_wrong=2, n_correct=10) == [6, 2]
+        assert _grid_counts(smoke_ns, n_wrong=8, n_correct=2) == [2, 6]
+    finally:
+        smoke_ns["test_beam"] = original
+
+
+def test_full_smoke_outputs(smoke_ns):
+    out = smoke_ns["OUTPUT_DIR"]
+    for name in ["train_history.csv", "training_curves.png", "test_metrics_summary.csv",
+                 "test_metrics_per_step.csv", "test_predictions.csv", "test_predictions_greedy.csv",
+                 "test_metrics_ci.csv", "sample_predictions.png"]:
+        assert (out / name).exists(), name
+    assert pd.read_csv(out / "test_metrics_per_step.csv")["Decoding"].nunique() == 2
+    ci = pd.read_csv(out / "test_metrics_ci.csv")
+    assert list(ci.columns) == ["Decoding", "Metric", "Point", "CI_low", "CI_high", "B"]
+    assert ci["Decoding"].nunique() == 2 and (ci["B"] == 1000).all()
+    if (out / "attention_visualization.png").exists():  # only when the barely trained model got a plate right
+        assert smoke_ns["attn_axes"].shape[1] == 9
