@@ -1,4 +1,5 @@
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -6,7 +7,7 @@ import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
-from nb_harness import build_subset, run_cells  # noqa: E402
+from nb_harness import SPLIT_CSV, ZIP_PATH, build_subset, load_code_cells, run_cells  # noqa: E402
 
 pytestmark = pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive")
 
@@ -67,3 +68,52 @@ def test_metrics_early_eos_prediction(metrics_ns):
     m = _call_subset(metrics_ns, pred)
     for k in ("Token_R2", "Token_NSE", "Token_MAE", "Token_RMSE"):
         assert np.isfinite(m[k]) or np.isnan(m[k])
+
+
+FROZEN_SPLIT_SHA256_LF = "34d84f1010c8e5a59df7159130ab8181c764c3e31a1efe5ab4cfdee2e1334c74"
+
+
+def test_split_hash_normalized(metrics_ns, tmp_path):
+    h = metrics_ns["split_sha256_normalized"]
+    assert metrics_ns["FROZEN_SPLIT_SHA256_LF"] == FROZEN_SPLIT_SHA256_LF
+    assert h(SPLIT_CSV) == FROZEN_SPLIT_SHA256_LF
+    crlf = tmp_path / "crlf.csv"
+    crlf.write_bytes(SPLIT_CSV.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    assert h(crlf) == FROZEN_SPLIT_SHA256_LF
+
+
+def test_extract_keeps_committed_csv(metrics_ns, tmp_path):
+    zp = tmp_path / "d.zip"
+    with zipfile.ZipFile(zp, "w") as zf:
+        zf.writestr("data_processed/split_grouped.csv", b"from-zip")
+        zf.writestr("data_processed/crops/a.jpg", b"img")
+    base = tmp_path / "base"
+    (base / "data_processed").mkdir(parents=True)
+    (base / "data_processed" / "split_grouped.csv").write_bytes(b"keep")
+    root = metrics_ns["extract_dataset_zip"](zp, base)
+    assert root == base / "data_processed"
+    assert (root / "split_grouped.csv").read_bytes() == b"keep"
+    assert (root / "crops" / "a.jpg").read_bytes() == b"img"
+
+
+def test_local_setup_full_cell2(tmp_path, monkeypatch):
+    assert not Path("/content").exists() and "google.colab" not in sys.modules
+    dp = tmp_path / "data_processed"
+    dp.mkdir()
+    csv_bytes = SPLIT_CSV.read_bytes()
+    (dp / "split_grouped.csv").write_bytes(csv_bytes)
+    with zipfile.ZipFile(ZIP_PATH) as src, zipfile.ZipFile(dp / "vnlp_car_crops.zip", "w") as dst:
+        crops = [n for n in src.namelist() if n.startswith("data_processed/crops/") and not n.endswith("/")][:10]
+        for n in crops:
+            dst.writestr(n, src.read(n))
+        dst.writestr("data_processed/split_grouped.csv", src.read("data_processed/split_grouped.csv"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delitem(sys.modules, "gdown", raising=False)
+    ns = {"__name__": "nb_cell2"}
+    exec(compile(load_code_cells()[0], "<nb code cell 0>", "exec"), ns)
+    assert ns["IN_COLAB"] is False
+    assert ns["DATA_ROOT"] == tmp_path / "data_processed"
+    assert (ns["DATA_ROOT"] / "crops").is_dir()
+    assert (dp / "split_grouped.csv").read_bytes() == csv_bytes
+    assert not (tmp_path / "Final Project").exists()
+    assert "gdown" not in sys.modules
