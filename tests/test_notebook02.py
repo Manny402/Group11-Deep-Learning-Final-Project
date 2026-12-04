@@ -117,3 +117,43 @@ def test_local_setup_full_cell2(tmp_path, monkeypatch):
     assert (dp / "split_grouped.csv").read_bytes() == csv_bytes
     assert not (tmp_path / "Final Project").exists()
     assert "gdown" not in sys.modules
+
+
+def test_colab_requires_drive(metrics_ns, tmp_path):
+    missing = tmp_path / "drive" / "MyDrive"
+    with pytest.raises(RuntimeError, match="Mount Google Drive") as exc:
+        metrics_ns["resolve_persist_dir"](missing, "r1", False)
+    assert "Colab: Mount Google Drive to Server..." in str(exc.value)
+    assert 'drive.mount("/content/drive")' in str(exc.value)
+    assert "ALLOW_EPHEMERAL_CHECKPOINTS = True" in str(exc.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_resolve_persist_dir_uses_personal_drive(metrics_ns, tmp_path):
+    mydrive = tmp_path / "MyDrive"
+    mydrive.mkdir()
+    out = metrics_ns["resolve_persist_dir"](mydrive, "r1", False)
+    assert out == mydrive / "DL_Task3_LPR" / "r1"
+    assert not out.exists()
+
+
+def test_resolve_persist_dir_ephemeral_warns(metrics_ns, tmp_path, capsys):
+    out = metrics_ns["resolve_persist_dir"](tmp_path / "nope", "r1", True)
+    assert out == Path("/content/task3_lpr_artifacts") / "r1"
+    assert capsys.readouterr().out.startswith("WARNING")
+
+
+def test_gdown_call_matches_installed_signature(metrics_ns, tmp_path, monkeypatch):
+    import inspect
+
+    import gdown
+
+    real = inspect.signature(gdown.download_folder)
+
+    def stub(*args, **kwargs):
+        real.bind(*args, **kwargs)  # TypeError on kwargs the installed gdown does not know
+        return []
+
+    monkeypatch.setattr(gdown, "download_folder", stub)
+    with pytest.raises(FileNotFoundError):
+        metrics_ns["download_zip_from_shared_drive"]("http://x", "Task 3", "z.zip", tmp_path / "z.zip")
