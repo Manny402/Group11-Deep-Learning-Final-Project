@@ -301,3 +301,29 @@ def test_full_smoke_outputs(smoke_ns):
     assert ci["Decoding"].nunique() == 2 and (ci["B"] == 1000).all()
     if (out / "attention_visualization.png").exists():  # only when the barely trained model got a plate right
         assert smoke_ns["attn_axes"].shape[1] == 9
+
+
+def test_gdown_remaining_ok_passed_when_supported(metrics_ns, tmp_path, monkeypatch):
+    import gdown
+
+    seen = {}
+
+    def stub(url, output=None, quiet=False, skip_download=False, remaining_ok=False):
+        seen["remaining_ok"] = remaining_ok
+        return []
+
+    monkeypatch.setattr(gdown, "download_folder", stub)
+    with pytest.raises(FileNotFoundError):
+        metrics_ns["download_zip_from_shared_drive"]("http://x", "Task 3", "z.zip", tmp_path / "z.zip")
+    assert seen["remaining_ok"] is True
+
+
+def test_missing_crop_fails_fast(subset_root, tmp_path):
+    import shutil
+
+    root = tmp_path / "subset"
+    shutil.copytree(subset_root, root)
+    victim = pd.read_csv(root / "split_grouped.csv")["rel_path"].iloc[0]
+    (root / victim).unlink()
+    with pytest.raises(AssertionError, match="missing"):
+        run_cells(root, tmp_path / "work", upto=2)
