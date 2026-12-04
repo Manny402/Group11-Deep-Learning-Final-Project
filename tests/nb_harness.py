@@ -45,6 +45,7 @@ def run_cells(data_root: Path, work: Path, upto: int, config_overrides: dict | N
 
     cells = load_code_cells()
     ns = {"__name__": "nb_harness"} if ns is None else ns
+    assert SEED_LINE in cells[0], "seed line missing from code cell 0; harness prefix split would run everything"
     exec(cells[0].split(SEED_LINE)[0], ns)  # imports, CONFIG, helpers only (no Drive/path logic)
     work = Path(work)
     raw = SPLIT_CSV.read_bytes().replace(b"\r\n", b"\n")
