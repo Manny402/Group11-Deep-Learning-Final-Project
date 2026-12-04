@@ -157,3 +157,35 @@ def test_gdown_call_matches_installed_signature(metrics_ns, tmp_path, monkeypatc
     monkeypatch.setattr(gdown, "download_folder", stub)
     with pytest.raises(FileNotFoundError):
         metrics_ns["download_zip_from_shared_drive"]("http://x", "Task 3", "z.zip", tmp_path / "z.zip")
+
+
+def test_resume_continues(subset_root, tmp_path):
+    run_cells(subset_root, tmp_path, upto=5, config_overrides={"epochs": 1})
+    run_cells(subset_root, tmp_path, upto=5, config_overrides={"epochs": 2})
+    assert pd.read_csv(tmp_path / "outputs" / "train_history.csv")["epoch"].tolist() == [1, 2]
+
+
+def test_resume_config_mismatch_raises(subset_root, tmp_path):
+    run_cells(subset_root, tmp_path, upto=5, config_overrides={"epochs": 1})
+    with pytest.raises(RuntimeError, match="lr") as exc:
+        run_cells(subset_root, tmp_path, upto=5, config_overrides={"epochs": 1, "lr": 5e-4})
+    assert "RUN_NAME" in str(exc.value)
+
+
+def test_corrupt_checkpoint_raises(subset_root, tmp_path):
+    ckpt_dir = tmp_path / "checkpoints"
+    ckpt_dir.mkdir()
+    (ckpt_dir / "last_checkpoint.pt").write_bytes(b"garbage")
+    with pytest.raises(RuntimeError, match="unreadable"):
+        run_cells(subset_root, tmp_path, upto=5, config_overrides={"epochs": 1})
+
+
+def test_no_tmp_left(subset_root, tmp_path):
+    run_cells(subset_root, tmp_path, upto=5, config_overrides={"epochs": 1})
+    assert list((tmp_path / "checkpoints").glob("*.tmp")) == []
+
+
+def test_rerun_after_finish_skips_training(subset_root, tmp_path):
+    run_cells(subset_root, tmp_path, upto=5, config_overrides={"epochs": 1})
+    run_cells(subset_root, tmp_path, upto=6, config_overrides={"epochs": 1})
+    assert len(pd.read_csv(tmp_path / "outputs" / "train_history.csv")) == 1
