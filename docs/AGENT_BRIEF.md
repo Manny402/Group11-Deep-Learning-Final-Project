@@ -66,7 +66,7 @@ The notebook fixes are done. What remains:
 
 ## 3. Expected Artifacts After Running `02_train_val_test.ipynb`
 
-On Colab, everything lands in `MyDrive/DL_Task3_LPR/<RUN_NAME>/` (default `RUN_NAME = "final_seed42"`); locally, in `outputs/` and `outputs/checkpoints/`.
+On Colab, everything lands in `MyDrive/DL_Task3_LPR/<RUN_NAME>/` (default `RUN_NAME = "final_seed42"`); locally, in `outputs/` and `outputs/checkpoints/`. Use a different `RUN_NAME` for any trial/debug run; keep `"final_seed42"` for the official run only.
 
 | Artifact | Location | Purpose |
 | :--- | :--- | :--- |
@@ -108,7 +108,10 @@ State these in the report next to any metric table:
 
 * **Token IDs are nominal labels.** The `Token_` `R²` / `NSE` / `MAE` / `RMSE` treat arbitrary vocabulary indices as numbers, so they are a course-mandated surrogate, not a measure of recognition quality.
 * **`Prob_` `MAE` / `RMSE` are averaged over 34 one-hot cells** per position, so they are numerically tiny and **not comparable** to `Token_` values.
-* **`Prob_` `R²` / `NSE` are Brier-score-like** and inflated by one-hot sparsity (most of the 34 cells are 0 and easy to match).
+* **`Prob_NSE` = 1 − Brier/(1 − 1/34):** a Brier skill score against a uniform 1/34 predictor (uniform = 0). `Prob_R2` is the squared correlation over the flattened 34-dim vectors. Neither is comparable to NSE/R² on continuous targets.
+* **`Char_Acc` includes the `<eos>` position** (about 1 of 9 positions, almost always correct). Call it "positional token accuracy incl. `<eos>`", not character accuracy.
+* **`Prob_` metrics are probabilities along the decoded sequence:** after a predicted `<eos>` the model's softmax is replaced by one-hot `<pad>`.
+* **CIs reflect test-set resampling only** (one training seed). Greedy vs. beam CIs are unpaired: do not claim significance from overlap or non-overlap.
 * **Probabilities are conditioned on the model's own earlier predictions** (free-running decoding), not on the ground-truth prefix.
 
 **Recommendation:** use **Exact Plate Acc** and **Char Acc** (with their 95% CIs from `test_metrics_ci.csv`) as the headline numbers, alongside the 4 course-mandated metrics. Report the Beam Search (`k=3`) rows as headline and greedy as secondary.

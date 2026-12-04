@@ -81,11 +81,11 @@ git lfs pull
 ```
 *(Nếu `data_processed/vnlp_car_crops.zip` chưa có trên thư mục **`Task 3`** của Google Drive dùng chung, hãy upload file này từ máy lên `Task 3/vnlp_car_crops.zip` trên Drive).*
 
-### Bước 2: Thiết lập Google Drive (khuyến nghị để lưu Checkpoint bền vững)
+### Bước 2: Thiết lập Google Drive (bắt buộc mount Drive trên Colab; shortcut là tùy chọn)
 1. Mở link Drive chung: `https://drive.google.com/drive/folders/12-9ozi4n27ZSAGTSLeuUGMIHIEGR1ApQ?usp=drive_link`
 2. Bấm **Organize $\rightarrow$ Add shortcut $\rightarrow$ My Drive** (để thư mục dùng chung hiện trong *My Drive* của bạn).
 3. Nếu không thêm shortcut, Notebook 2 vẫn sẽ tự động tải `Task 3/vnlp_car_crops.zip` qua `gdown` (miễn là link Drive bật quyền *Anyone with the link*).
-4. **Nơi lưu kết quả:** Notebook 2 chỉ ghi vào **Drive cá nhân** của người chạy: `MyDrive/DL_Task3_LPR/<RUN_NAME>/{checkpoints,outputs}` (mặc định `RUN_NAME = "final_seed42"`), không bao giờ ghi vào thư mục dùng chung. **Bắt buộc phải mount Drive** (xem Bước 3); nếu không, notebook dừng với `RuntimeError`.
+4. **Nơi lưu kết quả:** Notebook 2 chỉ ghi vào **Drive cá nhân** của người chạy: `MyDrive/DL_Task3_LPR/<RUN_NAME>/{checkpoints,outputs}` (mặc định `RUN_NAME = "final_seed42"`), không bao giờ ghi vào thư mục dùng chung. Với mọi lần chạy thử/gỡ lỗi, hãy dùng `RUN_NAME` khác; chỉ giữ `"final_seed42"` cho lần chạy chính thức. **Bắt buộc phải mount Drive** (xem Bước 3); nếu không, notebook dừng với `RuntimeError`.
 
 ### Bước 3: Chạy `02_train_val_test.ipynb` trên Google Colab GPU (khuyến nghị: trình duyệt)
 * **Cách A — Trên trình duyệt Google Colab (KHUYẾN NGHỊ cho lần chạy chính thức):**
@@ -136,7 +136,10 @@ Hãy nêu rõ các điểm sau cạnh mọi bảng số liệu trong báo cáo:
 
 * **Token ID chỉ là nhãn định danh (nominal):** các chỉ số `Token_` (`R²`, `NSE`, `MAE`, `RMSE`) coi chỉ số từ vựng tùy ý như số thực, nên chỉ là thước đo thay thế do môn học yêu cầu, **không** phản ánh chất lượng nhận diện.
 * **`Prob_` `MAE` / `RMSE` được lấy trung bình trên 34 ô one-hot** của mỗi vị trí, nên giá trị rất nhỏ và **không so sánh trực tiếp được** với `Token_`.
-* **`Prob_` `R²` / `NSE` tương tự điểm Brier** và bị thổi phồng do one-hot thưa (đa số trong 34 ô bằng 0 nên dễ khớp).
+* **`Prob_NSE` = 1 − Brier/(1 − 1/34):** điểm kỹ năng Brier (Brier skill score) so với bộ dự đoán đều 1/34 (dự đoán đều = 0). `Prob_R2` là bình phương hệ số tương quan trên các vector 34 chiều đã làm phẳng. Cả hai **không** so sánh được với NSE/R² trên biến mục tiêu liên tục.
+* **`Char_Acc` tính cả vị trí `<eos>`** (khoảng 1 trên 9 vị trí, hầu như luôn đúng). Hãy gọi là "độ chính xác token theo vị trí, gồm `<eos>`", không gọi là độ chính xác ký tự.
+* **Các chỉ số `Prob_` là xác suất dọc theo chuỗi đã giải mã:** sau `<eos>` được dự đoán, softmax của mô hình bị thay bằng one-hot `<pad>`.
+* **Khoảng tin cậy chỉ phản ánh việc lấy mẫu lại tập test** (một seed huấn luyện). CI của Greedy và Beam là không ghép cặp: không kết luận ý nghĩa thống kê chỉ từ việc các khoảng chồng lấn hay không.
 * **Xác suất phụ thuộc vào các dự đoán trước đó của chính mô hình** (giải mã tự hồi quy / free-running), không phải vào chuỗi đáp án thật.
 
 **Khuyến nghị:** dùng **Exact Plate Acc** và **Char Acc** (kèm khoảng tin cậy 95% trong `test_metrics_ci.csv`) làm số liệu chính, cùng với 4 chỉ số bắt buộc của môn học. Báo cáo Beam Search (`k=3`) làm kết quả chính và Greedy làm kết quả phụ.
