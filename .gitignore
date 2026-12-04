@@ -14,3 +14,7 @@ venv/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Model checkpoints (kept on Drive, never committed)
+outputs/checkpoints/
+*.pt
